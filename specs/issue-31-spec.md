@@ -2,84 +2,82 @@
 
 ## 1. Issue Overview
 
-| Field       | Value                                              |
-|-------------|----------------------------------------------------|
-| Title       | SampleWaitPipeline.json having invalid timeZone    |
-| Description | The `timeZone` field in `SampleWaitPipeline.json` was set to `UTC` instead of the required `India Standard Time` (IST). |
-| Labels      | None                                               |
-| State       | Closed                                             |
-| Priority    | Low                                                |
+| Field       | Value |
+|-------------|-------|
+| Title       | SampleWaitPipeline.json having invalid timeZone |
+| Description | Reporter says `timeZone` in `SampleWaitPipeline.json` is `UTC` but should be IST. A screenshot is attached (not readable here). |
+| Labels      | None (milestone: none, assignees: none) |
+| State       | Closed |
+| Priority    | Low |
 
 ## 2. Problem Analysis
 
-The `SampleWaitPipeline.json` file defines an Azure Data Factory `ScheduleTrigger`.
-Its `recurrence.timeZone` property was set to `"UTC"` when it should be `"India Standard Time"`.
+`SampleWaitPipeline.json` is an Azure Data Factory `ScheduleTrigger` (`Daily11AMUTCTrigger`). The field is `properties.typeProperties.recurrence.timeZone` (line 18), with `startTime` `2026-06-13T02:00:00Z`.
 
-Root cause: the value was manually set (or reset) to `"UTC"` in a prior commit.
-No code logic generates this value — it is a static configuration field.
-The correct value, per the issue reporter, is `"India Standard Time"` (the Windows timezone ID recognised by Azure Data Factory for IST, UTC+5:30).
+Verified from git history: the value has flip-flopped between `UTC` and `India Standard Time` (commits #29, #30, #32, #34, #36, #40). **At HEAD (507b981) it is `UTC`**, so the issue's complaint is currently true again. The earlier spec in this file said the fix was in place. That is no longer accurate.
 
-Current state of `SampleWaitPipeline.json` (post-fix):
-```json
-"timeZone": "India Standard Time"
-```
-The issue is already resolved and closed. This spec documents the fix for future reference.
+Related facts:
+- The trigger name `Daily11AMUTCTrigger` says UTC. `startTime` is 02:00Z, which is 07:30 IST, so the name does not match the schedule either way.
+- `Weekly_SampleWaitPipeline.json` and `Monthly_SampleWaitPipeline.json` also use `"timeZone": "UTC"`. The issue does not mention them.
+- The most recent commit (#40) deliberately changed IST back to UTC. The repository does not say why.
+- The "IST" value Azure Data Factory expects is the Windows ID `India Standard Time`.
+
+Root cause: this is a static config value with no generating code. It is being changed back and forth across PRs, and there is no recorded decision on the intended value.
 
 ## 3. Proposed Solution
 
-Single-field patch: ensure `recurrence.timeZone` in `SampleWaitPipeline.json`
-is set to `"India Standard Time"` and kept that way.
+Confirm the intended timezone with the owner first, since #40 reverted it. If IST is confirmed, change the one field to `"India Standard Time"`. Do not touch the Weekly or Monthly triggers unless asked.
 
-No architectural changes required. The fix is a one-line JSON value change.
-
-**Trade-off:** Azure Data Factory uses Windows timezone IDs (e.g. `"India Standard Time"`),
-not IANA IDs (e.g. `"Asia/Kolkata"`). Using the wrong format causes ADF to reject the trigger or
-silently fall back to UTC — so the exact string `"India Standard Time"` must be preserved.
+Trade-off: with `timeZone` set to IST, `startTime` `...02:00:00Z` is still interpreted as an absolute UTC instant, so the fire time is 07:30 IST. The wall-clock fire time only moves if `startTime` is also changed. The issue does not ask for that.
 
 ## 4. Step-by-Step Implementation
 
-1. **Verify current value** — open `SampleWaitPipeline.json` and confirm `timeZone` field value.
-2. **Update if needed** — change `"timeZone": "UTC"` to `"timeZone": "India Standard Time"`.
-3. **Commit** — commit with a message referencing the issue (e.g. `fix: set timeZone to India Standard Time in SampleWaitPipeline.json (#31)`).
-4. **Deploy / publish** — re-publish the trigger in Azure Data Factory to apply the change.
+1. Confirm intent: ask the owner whether the revert in #40 was deliberate, and record the answer in the PR description.
+2. Edit the field: in `SampleWaitPipeline.json` line 18, replace `"UTC"` with `"India Standard Time"`.
+3. Optionally align the trigger name and `startTime` with the intended schedule, if the owner asks.
+4. Validate the JSON (see section 5), then open a PR that references #31.
 
 ## 5. Verification Strategy
 
 ### Unit Tests
-- Parse `SampleWaitPipeline.json` → assert `properties.typeProperties.recurrence.timeZone === "India Standard Time"`.
+- No code is involved. A JSON parse check is enough: `python -m json.tool SampleWaitPipeline.json` should exit 0.
 
 ### Integration Tests
-- Deploy trigger to ADF dev environment → confirm trigger schedule shows IST (UTC+5:30) in ADF Studio.
+- Optional: run the Azure Data Factory validation or deploy to a dev factory. The trigger should be accepted with `India Standard Time`.
 
 ### Manual Checks
-- Open `SampleWaitPipeline.json` in editor → confirm `timeZone` value is `"India Standard Time"`.
-- In ADF Studio, inspect the trigger's recurrence timezone → it should display as `(UTC+05:30) Chennai, Kolkata, Mumbai, New Delhi`.
+- `grep -n timeZone SampleWaitPipeline.json` should show `India Standard Time`.
+- `git diff` should show exactly one changed line.
+- The Weekly and Monthly files should be unchanged.
 
 ## 6. Files to Modify
 
-| File Path                   | Nature of Change                                     |
-|-----------------------------|------------------------------------------------------|
-| `SampleWaitPipeline.json`   | Change `timeZone` from `"UTC"` to `"India Standard Time"` |
+| File Path | Nature of Change |
+|-----------|------------------|
+| `SampleWaitPipeline.json` | `recurrence.timeZone`: `UTC` → `India Standard Time` (line 18) |
 
 ## 7. New Files to Create
 
-None.
+| File Path | Purpose |
+|-----------|---------|
+| None | — |
 
 ## 8. Existing Utilities to Leverage
 
-| Utility / Resource              | Benefit                                                   |
-|---------------------------------|-----------------------------------------------------------|
-| Azure Data Factory timezone IDs | Authoritative list of valid Windows TZ IDs accepted by ADF |
-| Git history (`git log`)         | Tracks prior back-and-forth changes to this field         |
+| Utility | Benefit |
+|---------|---------|
+| `python -m json.tool` | Quick JSON validity check |
+| `git log -- SampleWaitPipeline.json` | Shows the history of the value flipping |
 
 ## 9. Acceptance Criteria
 
-- `SampleWaitPipeline.json` contains `"timeZone": "India Standard Time"`.
-- The ADF trigger runs on IST schedule without UTC offset errors.
-- No other JSON fields in the file are modified.
+- `SampleWaitPipeline.json` has `timeZone` set to the owner-confirmed value (IST per the issue).
+- The JSON is valid.
+- Only the intended line changed, so there are no regressions in the Weekly or Monthly triggers.
+- The PR notes why #40 is being reversed, to stop further flip-flopping.
 
 ## 10. Out of Scope
 
-- Changes to `Monthly_SampleWaitPipeline.json` or `Weekly_SampleWaitPipeline.json` (unless separately reported).
-- Switching to IANA timezone IDs — ADF requires Windows timezone ID format.
-- Automating timezone validation across all pipeline JSON files.
+- Changing the Weekly or Monthly trigger timezones.
+- Renaming the trigger or rescheduling `startTime`, unless the owner requests it.
+- Adding CI validation for trigger JSON.
